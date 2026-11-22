@@ -1,0 +1,32 @@
+{
+  "name": "opencode-tsnet",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Serve OpenCode Desktop over your tailnet without a system VPN",
+  "type": "module",
+  "exports": {
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "scripts": {
+    "build": "bun run build:gui && bun run build:helper",
+    "build:gui": "bun --bun run vite build",
+    "build:helper": "mkdir -p dist && cd helper && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o ../dist/opencode-tsnet .",
+    "dev": "bun --bun run vite build --watch",
+    "release:asset": "bun scripts/package-release.ts",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun run build"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.3.0",
+    "effect": "4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "electron": "44.9.1",
+    "solid-js": "1.9.17",
+    "typescript": "6.0.2",
+    "vite": "7.3.7",
+    "vite-plugin-solid": "2.11.10"
+  }
+}
