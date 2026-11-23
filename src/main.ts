@@ -1,49 +1,56 @@
-import { isAbsolute, join } from "node:path"
-import { app, shell } from "electron"
-import { Effect, ManagedRuntime } from "effect"
+import { shell } from "electron"
+import { Effect, Schedule, Semaphore } from "effect"
 import type { Plugin } from "@opencode/plugin/gui/main"
-import { Settings, Tailscale } from "./contract"
-import { Tsnet } from "./tsnet"
+import { Tailscale } from "./contract"
+import { control, login, pair, status } from "./control-client"
+import { ControlError } from "./local-service"
+import { safeLoginURL, type Command, type View } from "./protocol"
 
-export const main: Plugin.MainSetup = async (ctx) => {
-  const { helperPath } = ctx.options
-  const settings = ctx.storage.store("settings", {
-    schema: Settings,
-    initial: { hostname: "opencode", active: false, serve: false },
+export const main: Plugin.MainSetup = (ctx) => {
+  let view: typeof View.Type | null = null
+  const lock = Semaphore.makeUnsafe(1)
+  const local = (): Effect.Effect<string, ControlError> => Effect.suspend(() => {
+    const endpoint = ctx.serverEndpoints.get("sidecar")
+    return endpoint?.sameMachine
+      ? Effect.succeed(endpoint.url)
+      : Effect.fail(new ControlError({ message: "The local OpenCode background service is not running." }))
   })
-  let publish = () => {}
-  const runtime = ManagedRuntime.make(Tsnet.layer({
-    binary: typeof helperPath === "string" && isAbsolute(helperPath) ? helperPath : undefined,
-    directory: join(app.getPath("userData"), "opencode-tsnet"),
-    settings: () => settings.value,
-    save: (next) => settings.set(next),
-    endpoint: () => ctx.serverEndpoints.get("sidecar"),
-    openExternal: (url) => shell.openExternal(url),
-    publish: () => publish(),
-  }))
-  ctx.onCleanup(() => {
-    publish = () => {}
-    return runtime.dispose()
-  })
-  const node = await runtime.runPromise(Tsnet, { signal: ctx.signal })
+  const publish = (next: typeof View.Type | null) => {
+    if (JSON.stringify(next) === JSON.stringify(view)) return
+    view = next
+    provider.changed()
+  }
+  const change = (command: typeof Command.Type) => Effect.runPromise(
+    lock.withPermit(local().pipe(
+      Effect.flatMap((url) => control(command, url)),
+      Effect.tap((reply) => Effect.sync(() => { if (reply._tag === "status") publish(reply.view) })),
+      Effect.asVoid,
+    )),
+    { signal: ctx.signal },
+  )
   const provider = ctx.provide(Tailscale, {
-    state: node.snapshot,
-    signIn: () => runtime.runPromise(node.signIn),
-    openLogin: () => runtime.runPromise(node.openLogin),
-    signOut: () => runtime.runPromise(node.signOut),
-    setServe: (enabled) => runtime.runPromise(node.setServe(enabled)),
-    setHostname: (hostname) => runtime.runPromise(node.setHostname(hostname)),
-    pairingLink: () => runtime.runPromise(Effect.tryPromise({
-      try: async (signal) => {
-        const { address } = node.snapshot()
-        if (!address) throw new Error("Start serving over Tailscale first.")
-        const pairing = await ctx.client.server.pair({ signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]) })
-        if (node.snapshot().address !== address) throw new Error("The tailnet address changed. Try again.")
-        return new URL("/auth/connect/" + encodeURIComponent(pairing.code), address).href
-      },
-      catch: () => new Error("Could not create an OpenCode pairing link. Check that Tailscale is serving and try again."),
-    })),
+    state: () => view,
+    signIn: () => change({ _tag: "signIn" }),
+    openLogin: () => Effect.runPromise(local().pipe(Effect.flatMap(login), Effect.flatMap((value) => {
+      const url = safeLoginURL(value)
+      if (!url) return Effect.fail(new ControlError({ message: "The Tailscale sign-in link is unavailable." }))
+      return Effect.tryPromise({
+        try: () => shell.openExternal(url),
+        catch: () => new ControlError({ message: "Could not open the Tailscale sign-in page." }),
+      })
+    })), { signal: ctx.signal }),
+    signOut: () => change({ _tag: "signOut" }),
+    setServe: (enabled) => change({ _tag: "serve", enabled }),
+    setHostname: (hostname) => change({ _tag: "hostname", hostname }),
+    pair: (address, caller) => Effect.runPromise(local().pipe(Effect.flatMap((url) => pair(address, url))), {
+      signal: AbortSignal.any([caller.signal, ctx.signal]),
+    }),
   })
-  publish = () => provider.changed()
-  runtime.runFork(node.watch)
+  lock.withPermitsIfAvailable(1)(local().pipe(
+    Effect.flatMap(status),
+    Effect.match({ onSuccess: publish, onFailure: () => publish(null) }),
+  )).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("1 second") }),
+    (poll) => Effect.runFork(poll, { signal: ctx.signal }),
+  )
 }

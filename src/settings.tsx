@@ -1,9 +1,11 @@
 import { usePlugin, type TokenValue } from "@opencode/plugin/gui"
+import { Effect } from "effect"
 import { createEffect, createSignal, createUniqueId, Show } from "solid-js"
 import type { Tailscale, View } from "./contract"
 import { hostnameHint, preferredHostname } from "./hostname"
+import { PairingDialog } from "./pairing"
 
-type Action = "sign-in" | "open" | "sign-out" | "serve" | "hostname" | "address" | "pair"
+type Action = "sign-in" | "open" | "sign-out" | "serve" | "hostname" | "address"
 
 function accountCopy(state: typeof View.Type) {
   switch (state.phase) {
@@ -39,9 +41,13 @@ export function TailscaleSettings(props: { client: TokenValue<typeof Tailscale> 
     if (pending()) return
     setPending(kind)
     setError("")
-    void action().catch((cause: unknown) => {
-      setError(cause instanceof Error && cause.message ? cause.message : "Couldn’t update Tailscale. Try again.")
-    }).finally(() => setPending(undefined))
+    Effect.tryPromise(action).pipe(
+      Effect.catch(({ cause }) => Effect.sync(() => {
+        setError(cause instanceof Error && cause.message ? cause.message : "Couldn’t update Tailscale. Try again.")
+      })),
+      Effect.ensuring(Effect.sync(() => { setPending(undefined) })),
+      Effect.runFork,
+    )
   }
 
   const beginSignIn = () => run("sign-in", async () => {
@@ -89,7 +95,7 @@ export function TailscaleSettings(props: { client: TokenValue<typeof Tailscale> 
     <ui.SettingsLayout title="Tailscale">
       <Show when={client.state()} fallback={
         <ui.SettingsSection>
-          <ui.SettingsRow title={<span role="status">Waiting for Tailscale settings…</span>} />
+          <ui.SettingsRow title={<span role="status">Local Tailscale control unavailable</span>} description="Start the local OpenCode background service with the Tailscale plugin enabled." />
         </ui.SettingsSection>
       }>
         {(current) => {
@@ -152,10 +158,10 @@ export function TailscaleSettings(props: { client: TokenValue<typeof Tailscale> 
                       await system.copy(current().address)
                       toast.show({ title: "Tailnet address copied" })
                     })}>Copy address</ui.Button>
-                    <ui.Button disabled={!!pending()} busy={pending() === "pair"} onClick={() => run("pair", async () => {
-                      await system.copy(await client.pairingLink())
-                      toast.show({ title: "Pairing link copied", description: "Open this single-use link on the device you want to connect." })
-                    })}>Copy pairing link</ui.Button>
+                    <ui.Button disabled={!!pending()} onClick={() => {
+                      const address = current().address
+                      if (address) dialogs.open((dialog) => <PairingDialog client={client} address={address} close={() => dialog.close()} />)
+                    }}>Pair device…</ui.Button>
                   </div>
                 </ui.SettingsRow>
               </Show>
@@ -175,11 +181,20 @@ export function TailscaleSettings(props: { client: TokenValue<typeof Tailscale> 
                   </>
                 }
               >
-                <form ref={describeHostname} class="flex min-w-0 max-w-full items-center gap-2" onSubmit={(event) => {
-                  event.preventDefault()
-                  saveHostname()
-                }}>
-                  <ui.TextInput label="Preferred hostname" class="min-w-0 max-w-48" value={draft() ?? current().hostname} invalid={hostnameInvalid()} disabled={!!pending()} onInput={(value) => {
+                <form
+                  ref={describeHostname}
+                  class="grid items-center gap-2"
+                  style={{
+                    "inline-size": "15rem",
+                    "max-inline-size": "100%",
+                    "grid-template-columns": "minmax(0, 1fr) auto",
+                  }}
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    saveHostname()
+                  }}
+                >
+                  <ui.TextInput label="Preferred hostname" class="min-w-0" value={draft() ?? current().hostname} invalid={hostnameInvalid()} disabled={!!pending()} onInput={(value) => {
                     setDraft(value === current().hostname ? undefined : value)
                     if (hostnameInvalid() && preferredHostname(value)) setHostnameInvalid(false)
                   }} />

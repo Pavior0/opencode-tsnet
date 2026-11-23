@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,7 +26,8 @@ jobs:
           cache-dependency-path: helper/go.sum
       - run: bun install --frozen-lockfile
       - run: test "$GITHUB_REF_NAME" = "v$(bun -p 'require("./package.json").version')"
-      - run: bun run typecheck && bun run build:gui
+        if: github.event_name == 'push'
+      - run: bun run typecheck && bun run build:plugins
       - run: bun run release:asset "${{ matrix.os }}" "${{ matrix.arch }}"
       - uses: actions/upload-artifact@v4
         with:
@@ -35,6 +37,7 @@ jobs:
 
   publish:
     needs: package
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -43,7 +46,7 @@ jobs:
         with:
           path: release
           merge-multiple: true
-      - run: sha256sum *.tar.gz > SHA256SUMS
+      - run: sha256sum ./*.tar.gz > SHA256SUMS
         working-directory: release
       - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes release/*
         env:

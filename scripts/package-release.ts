@@ -23,11 +23,11 @@ try {
   await mkdir(join(bundle, "dist"), { recursive: true })
   await mkdir(release, { recursive: true })
   await Promise.all([
-    Bun.write(join(bundle, "package.json"), JSON.stringify({ name, version, exports }, null, 2) + "\n"),
+    Bun.write(join(bundle, "package.json"), JSON.stringify({ name, version, type: "module", exports }, null, 2) + "\n"),
     copyFile(join(root, "LICENSE"), join(bundle, "LICENSE")),
     copyFile(join(root, "README.md"), join(bundle, "README.md")),
     copyFile(join(root, "DESIGN.md"), join(bundle, "DESIGN.md")),
-    copyFile(join(root, "dist", "gui-experimental.cjs"), join(bundle, "dist", "gui-experimental.cjs")),
+    ...Object.values(exports).map((entry) => copyFile(join(root, entry), join(bundle, entry))),
   ])
 
   const helper = join(root, "helper")
@@ -37,6 +37,9 @@ try {
   const format = '{{if and .Module .Module.Version}}{{.Module.Path}}{{"\\t"}}{{.Module.Dir}}{{"\\t"}}{{.Dir}}{{end}}'
   const deps = await $`go list -mod=readonly -deps -f ${format} .`.cwd(helper).env(env).text()
   const licenses = join(bundle, "licenses")
+  const qrLicense = join(licenses, "uqr")
+  await mkdir(qrLicense, { recursive: true })
+  await copyFile(join(root, "node_modules", "uqr", "LICENSE"), join(qrLicense, "LICENSE"))
   const seen = new Set<string>()
   for (const row of deps.trim().split("\n").filter(Boolean)) {
     const [module, moduleDir, packageDir] = row.split("\t")

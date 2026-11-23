@@ -3,14 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "Serve OpenCode Desktop over your tailnet without a system VPN",
+  "description": "Serve OpenCode over your tailnet without a system VPN",
   "type": "module",
   "exports": {
+    "./server": "./dist/server.js",
+    "./tui": "./dist/tui.js",
     "./gui-experimental": "./dist/gui-experimental.cjs"
   },
   "scripts": {
-    "build": "bun run build:gui && bun run build:helper",
+    "build": "bun run build:plugins && bun run build:helper",
+    "build:plugins": "bun run build:gui && bun run build:entries",
     "build:gui": "bun --bun run vite build",
+    "build:entries": "bun build src/server.ts src/tui.ts --target=bun --format=esm --outdir=dist --external=effect --external=@opencode/plugin/effect --external=@opencode/plugin/tui",
     "build:helper": "mkdir -p dist && cd helper && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o ../dist/opencode-tsnet .",
     "dev": "bun --bun run vite build --watch",
     "release:asset": "bun scripts/package-release.ts",
@@ -19,11 +23,15 @@
   },
   "dependencies": {
     "@opencode/plugin": "2.3.0",
+    "uqr": "0.1.3"
+  },
+  "peerDependencies": {
     "effect": "4.1.0"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
     "electron": "44.9.1",
+    "effect": "4.1.0",
     "solid-js": "1.9.17",
     "typescript": "6.0.2",
     "vite": "7.3.7",

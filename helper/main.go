@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"tailscale.com/client/local"
 	"tailscale.com/tsnet"
 )
@@ -65,6 +66,7 @@ func run(ctx context.Context, dir, hostname string) error {
 	output := json.NewEncoder(os.Stdout)
 	var node *tsnet.Server
 	var client *local.Client
+	var stateLock *os.File
 	var forward *forwarder
 	stopForward := func() {
 		if forward != nil {
@@ -77,6 +79,9 @@ func run(ctx context.Context, dir, hostname string) error {
 		if node != nil {
 			node.Close()
 		}
+		if stateLock != nil {
+			stateLock.Close()
+		}
 	}()
 	for scanner.Scan() && ctx.Err() == nil {
 		var req request
@@ -86,11 +91,12 @@ func run(ctx context.Context, dir, hostname string) error {
 		command := func() response {
 			// Wait for the parent to issue a command before bringing up the node.
 			if node == nil {
-				if err := os.MkdirAll(dir, 0700); err != nil {
-					return response{Error: "Could not create the Tailscale state directory."}
-				}
-				if err := os.Chmod(dir, 0700); err != nil {
-					return response{Error: "Could not protect the Tailscale state directory."}
+				if stateLock == nil {
+					lock, err := lockState(dir)
+					if err != nil {
+						return response{Error: err.Error()}
+					}
+					stateLock = lock
 				}
 				start := &tsnet.Server{
 					Dir: dir, Hostname: hostname, ControlURL: "https://controlplane.tailscale.com",
@@ -145,6 +151,26 @@ func run(ctx context.Context, dir, hostname string) error {
 		return nil
 	}
 	return fmt.Errorf("could not read helper command")
+}
+
+func lockState(dir string) (*os.File, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, fmt.Errorf("could not create the Tailscale state directory")
+	}
+	var stat unix.Stat_t
+	if err := unix.Lstat(dir, &stat); err != nil || stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Mode&0077 != 0 || int(stat.Uid) != os.Getuid() {
+		return nil, fmt.Errorf("the Tailscale state directory must be private to this user")
+	}
+	path := filepath.Join(dir, "owner.lock")
+	fd, err := unix.Open(path, unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("could not lock the Tailscale state directory")
+	}
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("another OpenCode helper owns this Tailscale state directory")
+	}
+	return os.NewFile(uintptr(fd), path), nil
 }
 
 func readStatus(ctx context.Context, client *local.Client) (*status, error) {

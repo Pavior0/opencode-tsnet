@@ -1,17 +1,13 @@
-import { constants } from "node:fs"
-import { access } from "node:fs/promises"
 import { Clock, Context, Data, Effect, Layer, Schedule, ScopedRef, Semaphore } from "effect"
-import type { ServerEndpoint } from "@opencode/plugin/gui/main"
-import type { Settings, View } from "./contract"
-import { checkAuth, localTarget } from "./endpoint"
-import { startHelper, type NodeStatus } from "./helper"
+import { safeLoginURL, type Settings, type View } from "./protocol"
+import { checkAuth, type LocalTarget } from "./endpoint"
+import { startHelper, type Helper, type HelperError, type NodeStatus } from "./helper"
 import { hostnameHint, preferredHostname } from "./hostname"
 
 const port = 41680
 type Preferences = typeof Settings.Type
 type Snapshot = typeof View.Type
-type Helper = ReturnType<typeof startHelper>
-type Command = Parameters<Helper["send"]>[0]
+type Failure = TsnetError | HelperError
 
 export class TsnetError extends Data.TaggedError("TsnetError")<{ readonly message: string }> {}
 
@@ -19,20 +15,18 @@ interface Options {
   readonly binary?: string
   readonly directory: string
   readonly settings: () => Preferences
-  readonly save: (next: Preferences) => void
-  readonly endpoint: () => ServerEndpoint | undefined
-  readonly openExternal: (url: string) => Promise<void>
-  readonly publish: () => void
+  readonly save: (next: Preferences) => Effect.Effect<void>
+  readonly target: LocalTarget
 }
 
 interface Service {
   readonly snapshot: () => Snapshot
   readonly watch: Effect.Effect<void>
-  readonly signIn: Effect.Effect<void, TsnetError>
-  readonly openLogin: Effect.Effect<void, TsnetError>
-  readonly signOut: Effect.Effect<void, TsnetError>
-  readonly setServe: (enabled: boolean) => Effect.Effect<void, TsnetError>
-  readonly setHostname: (input: string) => Effect.Effect<void, TsnetError>
+  readonly signIn: Effect.Effect<void, Failure>
+  readonly loginURL: Effect.Effect<string, Failure>
+  readonly signOut: Effect.Effect<void, Failure>
+  readonly setServe: (enabled: boolean) => Effect.Effect<void, Failure>
+  readonly setHostname: (input: string) => Effect.Effect<void, Failure>
 }
 
 export class Tsnet extends Context.Service<Tsnet, Service>()("opencode-tsnet/Tsnet") {
@@ -41,29 +35,18 @@ export class Tsnet extends Context.Service<Tsnet, Service>()("opencode-tsnet/Tsn
   }
 }
 
-function loginUrl(status?: NodeStatus) {
-  const url = URL.parse(status?.authUrl ?? "")
-  if (url?.origin === "https://login.tailscale.com" && !url.username && !url.password) return url.href
-}
-
 function tailnetAddress(status: NodeStatus) {
   const host = status.dnsName || (status.ip?.includes(":") ? "[" + status.ip + "]" : status.ip)
   return host ? "http://" + host + ":" + port : undefined
 }
 
-const command = (helper: Helper, input: Command) => Effect.tryPromise({
-  try: () => helper.send(input),
-  catch: (cause) => new TsnetError({ message: cause instanceof Error ? cause.message : "The Tailscale helper failed." }),
-})
-
-const make = Effect.fnUntraced(function* (options: Options) {
+const make = Effect.fn("Tsnet.make")(function* (options: Options) {
   const lock = yield* Semaphore.make(1)
-  const process = yield* ScopedRef.make<Helper | undefined>(() => undefined)
+  const helperRef = yield* ScopedRef.make<Helper | undefined>(() => undefined)
   let status: NodeStatus | undefined
-  let forwarding: { target: string; address: string } | undefined
+  let address = ""
   let error = ""
   let retryAt = 0
-  let lastSnapshot = ""
 
   const snapshot = (): Snapshot => {
     const { active, hostname, serve } = options.settings()
@@ -75,86 +58,57 @@ const make = Effect.fnUntraced(function* (options: Options) {
         : status?.state === "NeedsMachineAuth" ? "approval"
         : status?.state === "NeedsLogin" ? "sign-in"
         : "starting",
-      canOpenLogin: status?.state === "NeedsLogin" && !!loginUrl(status),
+      canOpenLogin: status?.state === "NeedsLogin" && !!safeLoginURL(status.authUrl),
       account: status?.account ?? "",
       tags: status?.tags ?? [],
-      address: forwarding?.address ?? "",
+      address,
       error,
     }
   }
 
-  const publish = Effect.sync(() => {
-    const serialized = JSON.stringify(snapshot())
-    if (serialized === lastSnapshot) return
-    lastSnapshot = serialized
-    options.publish()
-  })
-
-  const save = (patch: Partial<Preferences>) => Effect.try({
-    try: () => options.save({ ...options.settings(), ...patch }),
-    catch: () => new TsnetError({ message: "Could not save Tailscale settings." }),
-  })
-
-  const acquireHelper = Effect.gen(function* () {
-    const binary = options.binary
-    if (!binary) return yield* new TsnetError({ message: "Set an absolute helperPath in the plugin options." })
-    yield* Effect.tryPromise({
-      try: () => access(binary, constants.X_OK),
-      catch: () => new TsnetError({ message: "The Tailscale helper is missing or is not executable. Check helperPath." }),
-    })
-    return yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => startHelper(binary, options.directory, options.settings().hostname),
-        catch: () => new TsnetError({ message: "Could not launch the Tailscale helper." }),
-      }),
-      (helper) => Effect.promise(() => helper.close()),
-    )
-  })
+  const save = (patch: Partial<Preferences>) => Effect.suspend(() => options.save({ ...options.settings(), ...patch }))
 
   const getHelper = Effect.gen(function* () {
-    const current = yield* ScopedRef.get(process)
+    const current = yield* ScopedRef.get(helperRef)
     if (current) return current
-    yield* ScopedRef.set(process, acquireHelper)
-    const started = yield* ScopedRef.get(process)
+    const binary = options.binary
+    if (!binary) return yield* new TsnetError({ message: "Set an absolute helperPath in the plugin options." })
+    yield* ScopedRef.set(helperRef, startHelper(binary, options.directory, options.settings().hostname))
+    const started = yield* ScopedRef.get(helperRef)
     if (!started) return yield* new TsnetError({ message: "The Tailscale helper is not running." })
     return started
   })
 
   const stopHelper = Effect.gen(function* () {
-    yield* ScopedRef.set(process, Effect.succeed(undefined))
+    yield* ScopedRef.set(helperRef, Effect.succeed(undefined))
     status = undefined
-    forwarding = undefined
+    address = ""
   })
 
   const stopForward = Effect.gen(function* () {
-    const helper = yield* ScopedRef.get(process)
-    if (forwarding && helper) {
-      yield* command(helper, { method: "serve", target: "" }).pipe(Effect.tapError(() => stopHelper))
+    const helper = yield* ScopedRef.get(helperRef)
+    if (address && helper) {
+      yield* helper.serve("").pipe(Effect.tapError(() => stopHelper))
     }
-    forwarding = undefined
+    address = ""
   })
 
   const reconcile = Effect.gen(function* () {
     error = ""
     const { active, serve } = options.settings()
     if (!active) return
-    const target = serve ? localTarget(options.endpoint()) : undefined
-    if (forwarding && forwarding.target !== target?.target) yield* stopForward
     const helper = yield* getHelper
-    status = yield* command(helper, { method: "status" })
-    if (!status) return yield* new TsnetError({ message: "The Tailscale helper did not return a status." })
+    status = yield* helper.status
     if (!serve || status.state !== "Running") return yield* stopForward
-    const address = tailnetAddress(status)
-    if (!address) return yield* stopForward
-    if (!target || !(yield* Effect.promise((signal) => checkAuth(target, signal)))) {
+    const readyAddress = tailnetAddress(status)
+    if (!readyAddress) return yield* stopForward
+    if (!(yield* checkAuth(options.target))) {
       yield* stopForward
       error = "Waiting for an authenticated local OpenCode server. Nothing is being shared."
       return
     }
-    const current = localTarget(options.endpoint())
-    if (target.target !== current?.target || target.authorization !== current.authorization) return yield* stopForward
-    yield* command(helper, { method: "serve", target: target.target })
-    forwarding = { target: target.target, address }
+    yield* helper.serve(options.target.hostPort)
+    address = readyAddress
   }).pipe(
     Effect.catch((cause) => Effect.gen(function* () {
       yield* stopHelper
@@ -165,7 +119,7 @@ const make = Effect.fnUntraced(function* (options: Options) {
 
   const watch = lock.withPermitsIfAvailable(1)(Effect.gen(function* () {
     if (options.binary && (yield* Clock.currentTimeMillis) >= retryAt) {
-      yield* reconcile.pipe(Effect.ensuring(publish))
+      yield* reconcile
     }
   })).pipe(Effect.repeat({ schedule: Schedule.spaced("2 seconds") }), Effect.asVoid)
 
@@ -175,20 +129,17 @@ const make = Effect.fnUntraced(function* (options: Options) {
     yield* reconcile
   })
 
-  const openLogin = Effect.gen(function* () {
-    const url = status?.state === "NeedsLogin" ? loginUrl(status) : undefined
+  const loginURL = Effect.gen(function* () {
+    const url = status?.state === "NeedsLogin" ? safeLoginURL(status.authUrl) : undefined
     if (!url) return yield* new TsnetError({ message: "The Tailscale sign-in link is not ready yet." })
-    yield* Effect.tryPromise({
-      try: () => options.openExternal(url),
-      catch: () => new TsnetError({ message: "Could not open the Tailscale sign-in page." }),
-    })
+    return url
   })
 
   const signOut = Effect.gen(function* () {
     if (!options.settings().active) return
     yield* save({ serve: false })
     yield* stopForward
-    yield* command(yield* getHelper, { method: "logout" }).pipe(Effect.ensuring(stopHelper))
+    yield* (yield* getHelper).logout.pipe(Effect.ensuring(stopHelper))
     yield* save({ active: false })
     error = ""
   })
@@ -212,15 +163,13 @@ const make = Effect.fnUntraced(function* (options: Options) {
     yield* reconcile
   })
 
-  const serialized = <A>(effect: Effect.Effect<A, TsnetError>) => lock.withPermit(effect.pipe(Effect.ensuring(publish)))
-
   return {
     snapshot,
     watch,
-    signIn: serialized(signIn),
-    openLogin: serialized(openLogin),
-    signOut: serialized(signOut),
-    setServe: (enabled) => serialized(setServe(enabled)),
-    setHostname: (input) => serialized(setHostname(input)),
+    signIn: lock.withPermit(signIn),
+    loginURL: lock.withPermit(loginURL),
+    signOut: lock.withPermit(signOut),
+    setServe: (enabled) => lock.withPermit(setServe(enabled)),
+    setHostname: (input) => lock.withPermit(setHostname(input)),
   } satisfies Service
 })
