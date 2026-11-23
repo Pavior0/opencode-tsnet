@@ -23,6 +23,7 @@ export const Pairing = Schema.Struct({ code: Schema.String, expiresAt: Schema.Nu
 export const Command = Schema.TaggedUnion({
   status: {},
   signIn: {},
+  cancelSignIn: {},
   loginURL: {},
   signOut: {},
   serve: { enabled: Schema.Boolean },

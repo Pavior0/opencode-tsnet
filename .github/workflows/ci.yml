@@ -17,9 +17,9 @@ jobs:
           bun-version: 1.4.4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: helper/go.mod
-          cache-dependency-path: helper/go.sum
+          go-version-file: node/go.mod
+          cache-dependency-path: node/go.sum
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: go vet ./...
-        working-directory: helper
+        working-directory: node

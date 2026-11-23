@@ -1,7 +1,7 @@
 import { request } from "node:http"
 import { lstat } from "node:fs/promises"
 import { Effect, Schedule, Schema } from "effect"
-import { activateLocalPlugin, localTarget } from "./endpoint"
+import { activateLocalPlugin, localTarget, loopbackHostPort } from "./endpoint"
 import { ControlError, registration, socketLocation, type Registration } from "./local-service"
 import { Command, Reply } from "./protocol"
 
@@ -10,16 +10,13 @@ const unavailable = () => new ControlError({ message: "Local Tailscale control i
 
 const localService = Effect.fn("Tsnet.localService")(function* (expectedURL?: string) {
   const service = yield* registration()
-  if (!service || expectedURL !== undefined && !sameOrigin(expectedURL, service.url)) {
-    return yield* unavailable()
+  if (!service) return yield* unavailable()
+  if (expectedURL !== undefined) {
+    const expected = loopbackHostPort(expectedURL)
+    if (!expected || expected !== loopbackHostPort(service.url)) return yield* unavailable()
   }
   return service
 })
-
-function sameOrigin(a: string, b: string) {
-  const origin = URL.parse(a)?.origin
-  return origin !== undefined && origin === URL.parse(b)?.origin
-}
 
 const send = Effect.fn("Tsnet.sendControl")(function* (service: Registration, command: typeof Command.Type) {
   const { directory, path } = socketLocation(service.id)
@@ -56,8 +53,7 @@ export const status = Effect.fn("Tsnet.status")(function* (expectedURL?: string)
   const service = yield* localService(expectedURL)
   const get = send(service, { _tag: "status" })
   const reply = yield* get.pipe(Effect.catch((error) => Effect.gen(function* () {
-    const url = URL.parse(service.url)
-    const target = url && localTarget(url, service.password, service.pid)
+    const target = localTarget(service.url, service.password, service.pid)
     if (!target) return yield* error
     yield* activateLocalPlugin(target)
     return yield* get.pipe(Effect.retry({ times: 10, schedule: Schedule.spaced("100 millis") }))

@@ -1,4 +1,4 @@
-module github.com/Pavior0/opencode-tsnet/helper
+module github.com/Pavior0/opencode-tsnet/node
 
 go 1.27.4
 

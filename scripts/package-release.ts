@@ -30,12 +30,12 @@ try {
     ...Object.values(exports).map((entry) => copyFile(join(root, entry), join(bundle, entry))),
   ])
 
-  const helper = join(root, "helper")
-  const executable = join(bundle, "dist", "opencode-tsnet")
+  const node = join(root, "node")
+  const executable = join(bundle, "dist", "opencode-tsnet-node")
   const env = { ...process.env, GOOS: os, GOARCH: arch, CGO_ENABLED: "0" }
-  await $`go build -mod=readonly -trimpath -ldflags '-s -w' -o ${executable} .`.cwd(helper).env(env)
+  await $`go build -mod=readonly -trimpath -ldflags '-s -w' -o ${executable} .`.cwd(node).env(env)
   const format = '{{if and .Module .Module.Version}}{{.Module.Path}}{{"\\t"}}{{.Module.Dir}}{{"\\t"}}{{.Dir}}{{end}}'
-  const deps = await $`go list -mod=readonly -deps -f ${format} .`.cwd(helper).env(env).text()
+  const deps = await $`go list -mod=readonly -deps -f ${format} .`.cwd(node).env(env).text()
   const licenses = join(bundle, "licenses")
   const qrLicense = join(licenses, "uqr")
   await mkdir(qrLicense, { recursive: true })
@@ -55,7 +55,7 @@ try {
       }
     }
   }
-  const goroot = await $`go env GOROOT`.cwd(helper).text().then((text) => text.trim())
+  const goroot = await $`go env GOROOT`.cwd(node).text().then((text) => text.trim())
   await mkdir(join(licenses, "go"), { recursive: true })
   await copyFile(join(goroot, "LICENSE"), join(licenses, "go", "LICENSE"))
   const archive = join(release, asset + ".tar.gz")

@@ -139,18 +139,18 @@ func run(ctx context.Context, dir, hostname string) error {
 					return response{Error: "Could not sign out of Tailscale. Try again."}
 				}
 			default:
-				return response{Error: "Unknown helper command."}
+				return response{Error: "Unknown Tailscale node command."}
 			}
 			return response{}
 		}
 		if err := output.Encode(command()); err != nil {
-			return fmt.Errorf("could not send helper response")
+			return fmt.Errorf("could not send node response")
 		}
 	}
 	if ctx.Err() != nil || scanner.Err() == nil {
 		return nil
 	}
-	return fmt.Errorf("could not read helper command")
+	return fmt.Errorf("could not read node command")
 }
 
 func lockState(dir string) (*os.File, error) {
@@ -168,7 +168,7 @@ func lockState(dir string) (*os.File, error) {
 	}
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		unix.Close(fd)
-		return nil, fmt.Errorf("another OpenCode helper owns this Tailscale state directory")
+		return nil, fmt.Errorf("another OpenCode Tailscale node owns this state directory")
 	}
 	return os.NewFile(uintptr(fd), path), nil
 }

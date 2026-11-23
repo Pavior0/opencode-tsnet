@@ -17,17 +17,17 @@ const decodeResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.S
 })))
 
 export type NodeStatus = typeof NodeStatus.Type
-export class HelperError extends Data.TaggedError("HelperError")<{ readonly message: string }> {}
+export class NodeProcessError extends Data.TaggedError("NodeProcessError")<{ readonly message: string }> {}
 
-export interface Helper {
-  readonly status: Effect.Effect<NodeStatus, HelperError>
-  readonly serve: (target: string) => Effect.Effect<void, HelperError>
-  readonly logout: Effect.Effect<void, HelperError>
+export interface NodeProcess {
+  readonly status: Effect.Effect<NodeStatus, NodeProcessError>
+  readonly serve: (target: string) => Effect.Effect<void, NodeProcessError>
+  readonly logout: Effect.Effect<void, NodeProcessError>
 }
 
 type Command = { method: "status" | "logout" } | { method: "serve"; target: string }
 
-export const startHelper = Effect.fn("TsnetHelper.start")(function* (binary: string, directory: string, hostname: string) {
+export const startNode = Effect.fn("TsnetNode.start")(function* (binary: string, directory: string, hostname: string) {
   const closed = yield* Deferred.make<void>()
   const child = yield* Effect.acquireRelease(
     Effect.try({
@@ -35,7 +35,7 @@ export const startHelper = Effect.fn("TsnetHelper.start")(function* (binary: str
         env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(TS_|TSNET_)/.test(name))),
         stdio: ["pipe", "pipe", "ignore"],
       }),
-      catch: () => new HelperError({ message: "Could not launch the Tailscale helper." }),
+      catch: () => new NodeProcessError({ message: "Could not launch the Tailscale node." }),
     }),
     (child) => Effect.sync(() => { child.stdin.end() }).pipe(
       Effect.andThen(Deferred.await(closed)),
@@ -51,60 +51,60 @@ export const startHelper = Effect.fn("TsnetHelper.start")(function* (binary: str
   )
 
   const lines = createInterface({ input: child.stdout })
-  let pending: ((reply: Effect.Effect<string, HelperError>) => void) | undefined
-  let unavailable: HelperError | undefined
+  let pending: ((reply: Effect.Effect<string, NodeProcessError>) => void) | undefined
+  let unavailable: NodeProcessError | undefined
 
-  const complete = (reply: Effect.Effect<string, HelperError>) => {
+  const complete = (reply: Effect.Effect<string, NodeProcessError>) => {
     const resume = pending
     pending = undefined
     resume?.(reply)
   }
   const fail = (message: string) => {
-    unavailable ??= new HelperError({ message })
+    unavailable ??= new NodeProcessError({ message })
     complete(Effect.fail(unavailable))
   }
 
   child.once("close", () => {
-    fail("The Tailscale helper stopped.")
+    fail("The Tailscale node stopped.")
     lines.close()
     Deferred.doneUnsafe(closed, Effect.void)
   })
-  child.on("error", () => fail("Could not launch the Tailscale helper. Check the executable path and permissions."))
-  child.stdin.on("error", () => fail("Could not write to the Tailscale helper."))
-  lines.on("error", () => fail("Could not read from the Tailscale helper."))
+  child.on("error", () => fail("Could not launch the Tailscale node. Check the executable path and permissions."))
+  child.stdin.on("error", () => fail("Could not write to the Tailscale node."))
+  lines.on("error", () => fail("Could not read from the Tailscale node."))
   lines.on("line", (line) => complete(Effect.succeed(line)))
 
-  const send = Effect.fn("TsnetHelper.send")(function* (command: Command) {
-    const line = yield* Effect.callback<string, HelperError>((resume) => {
+  const send = Effect.fn("TsnetNode.send")(function* (command: Command) {
+    const line = yield* Effect.callback<string, NodeProcessError>((resume) => {
       if (unavailable) return resume(Effect.fail(unavailable))
-      if (pending) return resume(Effect.fail(new HelperError({ message: "A Tailscale helper command is already running." })))
+      if (pending) return resume(Effect.fail(new NodeProcessError({ message: "A Tailscale node command is already running." })))
       pending = resume
       child.stdin.write(JSON.stringify(command) + "\n")
 
       // Responses have no IDs; a cancelled request makes this pipe unsafe to reuse.
       return Effect.sync(() => {
         pending = undefined
-        fail("The Tailscale helper request was cancelled.")
+        fail("The Tailscale node request was cancelled.")
         child.kill("SIGKILL")
       })
     }).pipe(Effect.timeoutOrElse({
       duration: "7 seconds",
-      orElse: () => Effect.fail(new HelperError({ message: "The Tailscale helper did not respond." })),
+      orElse: () => Effect.fail(new NodeProcessError({ message: "The Tailscale node did not respond." })),
     }))
     const response = yield* decodeResponse(line).pipe(
-      Effect.mapError(() => new HelperError({ message: "The Tailscale helper returned an invalid response." })),
+      Effect.mapError(() => new NodeProcessError({ message: "The Tailscale node returned an invalid response." })),
     )
-    if (response.error) return yield* new HelperError({ message: response.error })
+    if (response.error) return yield* new NodeProcessError({ message: response.error })
     return response
   })
 
   return {
     status: Effect.gen(function* () {
       const { status } = yield* send({ method: "status" })
-      if (!status) return yield* new HelperError({ message: "The Tailscale helper did not return a status." })
+      if (!status) return yield* new NodeProcessError({ message: "The Tailscale node did not return a status." })
       return status
     }),
     serve: (target) => send({ method: "serve", target }).pipe(Effect.asVoid),
     logout: send({ method: "logout" }).pipe(Effect.asVoid),
-  } satisfies Helper
+  } satisfies NodeProcess
 }, Effect.uninterruptible)

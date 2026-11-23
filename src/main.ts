@@ -31,6 +31,7 @@ export const main: Plugin.MainSetup = (ctx) => {
   const provider = ctx.provide(Tailscale, {
     state: () => view,
     signIn: () => change({ _tag: "signIn" }),
+    cancelSignIn: () => change({ _tag: "cancelSignIn" }),
     openLogin: () => Effect.runPromise(local().pipe(Effect.flatMap(login), Effect.flatMap((value) => {
       const url = safeLoginURL(value)
       if (!url) return Effect.fail(new ControlError({ message: "The Tailscale sign-in link is unavailable." }))

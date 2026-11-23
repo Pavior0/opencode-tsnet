@@ -1,8 +1,8 @@
 import { usePlugin, type TokenValue } from "@opencode/plugin/gui"
 import { Clock, Effect } from "effect"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
-import { encode } from "uqr"
 import type { Tailscale } from "./contract"
+import { pairingLink, pairingQR } from "./pairing-code"
 
 type Client = TokenValue<typeof Tailscale>
 type Code = Awaited<ReturnType<Client["pair"]>>
@@ -29,7 +29,7 @@ export function PairingDialog(props: { client: Client; address: string; close: (
   const qr = createMemo(() => {
     const value = code()
     if (!value) return
-    const { data } = encode(JSON.stringify({ code: value.code, urls: [props.address] }), { border: 4, ecc: "M" })
+    const data = pairingQR(value.code, props.address)
     return {
       size: data.length,
       path: data.flatMap((row, y) => row.flatMap((dark, x) => dark ? ["M" + x + " " + y + "h1v1h-1z"] : [])).join(""),
@@ -64,7 +64,7 @@ export function PairingDialog(props: { client: Client; address: string; close: (
     if (!connected() || !value || value.expiresAt <= Date.now() || copying()) return
     setCopying(true)
     setCopyError(false)
-    Effect.tryPromise(() => system.copy(new URL("/auth/connect/" + encodeURIComponent(value.code), props.address).href)).pipe(
+    Effect.tryPromise(() => system.copy(pairingLink(value.code, props.address))).pipe(
       Effect.match({
         onSuccess: () => toast.show({ title: "Pairing link copied" }),
         onFailure: () => setCopyError(true),

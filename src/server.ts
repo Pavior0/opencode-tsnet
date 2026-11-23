@@ -1,4 +1,4 @@
-import { isAbsolute } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { Plugin } from "@opencode/plugin/effect"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { serveControl } from "./control-server"
@@ -13,15 +13,14 @@ export default Plugin.define({
     if (process.platform !== "darwin" && process.platform !== "linux") return
     if (ctx.location.workspaceID || ctx.location.directory !== process.cwd()) return
     const service = yield* registration()
-    const url = service && URL.parse(service.url)
-    if (!service || service.pid !== process.pid || !url) return
-    const target = localTarget(url, service.password, service.pid)
+    if (!service || service.pid !== process.pid) return
+    const target = localTarget(service.url, service.password, service.pid)
     if (!target) {
-      yield* Effect.logWarning("opencode-tsnet requires an authenticated loopback OpenCode service")
+      yield* Effect.logWarning("opencode-tsnet requires an authenticated OpenCode service reachable over loopback")
       return
     }
 
-    const { helperPath, stateDir } = ctx.options
+    const { nodePath, stateDir } = ctx.options
     if (stateDir !== undefined && (typeof stateDir !== "string" || !isAbsolute(stateDir))) {
       yield* Effect.logWarning("opencode-tsnet stateDir must be an absolute path")
       return
@@ -31,7 +30,8 @@ export default Plugin.define({
       () => ({ hostname: "opencode", active: false, serve: false }),
     )
     const layer = Tsnet.layer({
-      binary: typeof helperPath === "string" && isAbsolute(helperPath) ? helperPath : undefined,
+      binary: nodePath === undefined ? join(import.meta.dirname, "opencode-tsnet-node")
+        : typeof nodePath === "string" && isAbsolute(nodePath) ? nodePath : undefined,
       directory: stateDir ?? nodeDirectory(),
       target,
       settings: () => preferences,
@@ -45,6 +45,7 @@ export default Plugin.define({
       switch (command._tag) {
         case "status": return yield* status
         case "signIn": return yield* node.signIn.pipe(Effect.andThen(status))
+        case "cancelSignIn": return yield* node.cancelSignIn.pipe(Effect.andThen(status))
         case "signOut": return yield* node.signOut.pipe(Effect.andThen(status))
         case "serve": return yield* node.setServe(command.enabled).pipe(Effect.andThen(status))
         case "hostname": return yield* node.setHostname(command.hostname).pipe(Effect.andThen(status))

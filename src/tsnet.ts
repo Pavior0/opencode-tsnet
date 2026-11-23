@@ -1,13 +1,13 @@
 import { Clock, Context, Data, Effect, Layer, Schedule, ScopedRef, Semaphore } from "effect"
 import { safeLoginURL, type Settings, type View } from "./protocol"
 import { checkAuth, type LocalTarget } from "./endpoint"
-import { startHelper, type Helper, type HelperError, type NodeStatus } from "./helper"
+import { startNode, type NodeProcess, type NodeProcessError, type NodeStatus } from "./node-process"
 import { hostnameHint, preferredHostname } from "./hostname"
 
 const port = 41680
 type Preferences = typeof Settings.Type
 type Snapshot = typeof View.Type
-type Failure = TsnetError | HelperError
+type Failure = TsnetError | NodeProcessError
 
 export class TsnetError extends Data.TaggedError("TsnetError")<{ readonly message: string }> {}
 
@@ -23,6 +23,7 @@ interface Service {
   readonly snapshot: () => Snapshot
   readonly watch: Effect.Effect<void>
   readonly signIn: Effect.Effect<void, Failure>
+  readonly cancelSignIn: Effect.Effect<void>
   readonly loginURL: Effect.Effect<string, Failure>
   readonly signOut: Effect.Effect<void, Failure>
   readonly setServe: (enabled: boolean) => Effect.Effect<void, Failure>
@@ -42,7 +43,7 @@ function tailnetAddress(status: NodeStatus) {
 
 const make = Effect.fn("Tsnet.make")(function* (options: Options) {
   const lock = yield* Semaphore.make(1)
-  const helperRef = yield* ScopedRef.make<Helper | undefined>(() => undefined)
+  const processRef = yield* ScopedRef.make<NodeProcess | undefined>(() => undefined)
   let status: NodeStatus | undefined
   let address = ""
   let error = ""
@@ -68,37 +69,39 @@ const make = Effect.fn("Tsnet.make")(function* (options: Options) {
 
   const save = (patch: Partial<Preferences>) => Effect.suspend(() => options.save({ ...options.settings(), ...patch }))
 
-  const getHelper = Effect.gen(function* () {
-    const current = yield* ScopedRef.get(helperRef)
+  const nodePathError = () => new TsnetError({ message: "Set nodePath to an absolute executable path, or omit it to use the bundled Tailscale node." })
+
+  const getNode = Effect.gen(function* () {
+    const current = yield* ScopedRef.get(processRef)
     if (current) return current
     const binary = options.binary
-    if (!binary) return yield* new TsnetError({ message: "Set an absolute helperPath in the plugin options." })
-    yield* ScopedRef.set(helperRef, startHelper(binary, options.directory, options.settings().hostname))
-    const started = yield* ScopedRef.get(helperRef)
-    if (!started) return yield* new TsnetError({ message: "The Tailscale helper is not running." })
+    if (!binary) return yield* nodePathError()
+    yield* ScopedRef.set(processRef, startNode(binary, options.directory, options.settings().hostname))
+    const started = yield* ScopedRef.get(processRef)
+    if (!started) return yield* new TsnetError({ message: "The Tailscale node is not running." })
     return started
   })
 
-  const stopHelper = Effect.gen(function* () {
-    yield* ScopedRef.set(helperRef, Effect.succeed(undefined))
+  const stopNode = Effect.gen(function* () {
+    yield* ScopedRef.set(processRef, Effect.succeed(undefined))
     status = undefined
     address = ""
   })
 
   const stopForward = Effect.gen(function* () {
-    const helper = yield* ScopedRef.get(helperRef)
-    if (address && helper) {
-      yield* helper.serve("").pipe(Effect.tapError(() => stopHelper))
+    const node = yield* ScopedRef.get(processRef)
+    if (address && node) {
+      yield* node.serve("").pipe(Effect.timeout("1 second"), Effect.catch(() => stopNode))
     }
     address = ""
   })
 
   const reconcile = Effect.gen(function* () {
-    error = ""
     const { active, serve } = options.settings()
     if (!active) return
-    const helper = yield* getHelper
-    status = yield* helper.status
+    error = ""
+    const node = yield* getNode
+    status = yield* node.status
     if (!serve || status.state !== "Running") return yield* stopForward
     const readyAddress = tailnetAddress(status)
     if (!readyAddress) return yield* stopForward
@@ -107,11 +110,12 @@ const make = Effect.fn("Tsnet.make")(function* (options: Options) {
       error = "Waiting for an authenticated local OpenCode server. Nothing is being shared."
       return
     }
-    yield* helper.serve(options.target.hostPort)
+    yield* node.serve(options.target.hostPort)
     address = readyAddress
   }).pipe(
+    Effect.timeoutOrElse({ duration: "7 seconds", orElse: () => Effect.fail(new TsnetError({ message: "The Tailscale node did not become ready in time." })) }),
     Effect.catch((cause) => Effect.gen(function* () {
-      yield* stopHelper
+      yield* stopNode
       retryAt = (yield* Clock.currentTimeMillis) + 8_000
       error = cause.message
     })),
@@ -124,7 +128,7 @@ const make = Effect.fn("Tsnet.make")(function* (options: Options) {
   })).pipe(Effect.repeat({ schedule: Schedule.spaced("2 seconds") }), Effect.asVoid)
 
   const signIn = Effect.gen(function* () {
-    if (!options.binary) return yield* new TsnetError({ message: "Set an absolute helperPath in the plugin options." })
+    if (!options.binary) return yield* nodePathError()
     yield* save({ active: true })
     yield* reconcile
   })
@@ -135,13 +139,19 @@ const make = Effect.fn("Tsnet.make")(function* (options: Options) {
     return url
   })
 
+  const cancelSignIn = Effect.gen(function* () {
+    yield* save({ active: false, serve: false })
+    yield* stopNode
+    error = ""
+  })
+
   const signOut = Effect.gen(function* () {
     if (!options.settings().active) return
-    yield* save({ serve: false })
-    yield* stopForward
-    yield* (yield* getHelper).logout.pipe(Effect.ensuring(stopHelper))
-    yield* save({ active: false })
-    error = ""
+    yield* save({ active: false, serve: false })
+    const node = yield* ScopedRef.get(processRef)
+    const loggedOut = node ? yield* node.logout.pipe(Effect.timeout("2 seconds"), Effect.isSuccess) : false
+    yield* stopNode
+    error = loggedOut ? "" : "Tailscale was stopped locally, but sign-out could not be confirmed. Reconnect and retry, or remove this node in the Tailscale admin console."
   })
 
   const setServe = Effect.fnUntraced(function* (enabled: boolean) {
@@ -159,7 +169,7 @@ const make = Effect.fn("Tsnet.make")(function* (options: Options) {
     if (!hostname) return yield* new TsnetError({ message: hostnameHint })
     if (hostname === options.settings().hostname) return
     yield* save({ hostname })
-    yield* stopHelper
+    yield* stopNode
     yield* reconcile
   })
 
@@ -167,6 +177,7 @@ const make = Effect.fn("Tsnet.make")(function* (options: Options) {
     snapshot,
     watch,
     signIn: lock.withPermit(signIn),
+    cancelSignIn: lock.withPermit(cancelSignIn),
     loginURL: lock.withPermit(loginURL),
     signOut: lock.withPermit(signOut),
     setServe: (enabled) => lock.withPermit(setServe(enabled)),

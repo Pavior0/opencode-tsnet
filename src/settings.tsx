@@ -10,7 +10,7 @@ type Action = "sign-in" | "open" | "sign-out" | "serve" | "hostname" | "address"
 function accountCopy(state: typeof View.Type) {
   switch (state.phase) {
     case "signed-out":
-      return { title: "Not signed in", detail: "Sign in to add this OpenCode node to your tailnet." }
+      return { title: "Tailscale is disconnected", detail: "Connect this OpenCode node to your tailnet." }
     case "starting":
       return state.error
         ? { title: "Couldn’t start Tailscale", detail: "Check the message below or try again." }
@@ -57,7 +57,8 @@ export function TailscaleSettings(props: { client: TokenValue<typeof Tailscale> 
   })
 
   const signOut = (confirmedNode: boolean) => run("sign-out", async () => {
-    if (confirmedNode && !(await dialogs.confirm({
+    if (!confirmedNode) return client.cancelSignIn()
+    if (!(await dialogs.confirm({
       title: "Sign out of Tailscale?",
       description: "This stops tailnet access. OpenCode will keep running on this computer.",
       confirm: "Sign out",
@@ -136,7 +137,7 @@ export function TailscaleSettings(props: { client: TokenValue<typeof Tailscale> 
                 </div>
               </ui.SettingsRow>
               <Show when={!current().configured}>
-                <ui.SettingsRow title="Tailscale helper not configured" description="Set the helper path in the plugin options to enable sign-in." />
+                <ui.SettingsRow title="Invalid Tailscale node path" description="Use the bundled node or set nodePath to an absolute executable path." />
               </Show>
               <ui.SettingsRow
                 id="tailscale-serve"

@@ -1,16 +1,17 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { Effect } from "effect"
 import { control, login, pair, status } from "./control-client"
+import { TuiPairing } from "./tui-pairing"
 
 const phase = {
-  "signed-out": "Signed out",
+  "signed-out": "Tailscale is disconnected",
   "starting": "Connecting to Tailscale",
   "sign-in": "Waiting for Tailscale sign-in",
   "approval": "Waiting for tailnet admin approval",
   "signed-in": "Signed in to Tailscale",
 } as const
 
-type Action = "signIn" | "loginURL" | "serve" | "pair" | "hostname" | "signOut"
+type Action = "signIn" | "cancelSignIn" | "loginURL" | "serve" | "pair" | "hostname" | "signOut"
 
 export default Plugin.define({
   id: "opencode-tsnet",
@@ -31,9 +32,10 @@ export default Plugin.define({
       }
       if (view.address) options.push({ title: "Pair a device", value: "pair" })
       options.push({ title: "Change preferred hostname", value: "hostname", description: view.hostname })
-      if (view.phase !== "signed-out") options.push({ title: "Sign out", value: "signOut" })
+      if (view.phase === "signed-in") options.push({ title: "Sign out", value: "signOut" })
+      else if (view.phase !== "signed-out") options.push({ title: "Cancel sign-in", value: "cancelSignIn" })
 
-      const detail = view.error || (!view.configured ? "Set helperPath in the plugin options." : undefined)
+      const detail = view.error || (!view.configured ? "Set nodePath to an absolute executable path, or use the bundled node." : undefined)
       const action = yield* Effect.promise(() => dialog.select({ title: phase[view.phase], placeholder: detail, options }))
       switch (action) {
         case "signIn": {
@@ -43,6 +45,7 @@ export default Plugin.define({
           else yield* show(reply.view.error || phase[reply.view.phase] + ". Run /tailscale to check again.")
           break
         }
+        case "cancelSignIn": yield* control({ _tag: "cancelSignIn" }); break
         case "loginURL": yield* showLogin; break
         case "serve": {
           const reply = yield* control({ _tag: "serve", enabled: !view.serve })
@@ -50,9 +53,11 @@ export default Plugin.define({
           break
         }
         case "pair": {
-          const code = yield* pair(view.address)
-          yield* show("Open this single-use link on a device connected to your tailnet:\n\n" +
-            new URL("/auth/connect/" + encodeURIComponent(code.code), view.address).href)
+          const pairing = yield* pair(view.address)
+          yield* Effect.sync(() => {
+            dialog.show(() => TuiPairing({ address: view.address, pairing }))
+            dialog.set({ size: "large", centered: true })
+          })
           break
         }
         case "hostname": {
@@ -66,7 +71,10 @@ export default Plugin.define({
             message: "This stops tailnet access. OpenCode will keep running on this computer.",
             label: { confirm: "Sign out" },
           }))
-          if (confirmed) yield* control({ _tag: "signOut" })
+          if (confirmed) {
+            const reply = yield* control({ _tag: "signOut" })
+            if (reply._tag === "status" && reply.view.error) yield* show(reply.view.error)
+          }
           break
         }
       }

@@ -6,12 +6,24 @@ export interface LocalTarget {
   readonly pid: number
 }
 
-export function localTarget(url: URL, password: string, pid: number): LocalTarget | undefined {
-  if (url.protocol !== "http:" || !url.port || url.username || url.password || url.pathname !== "/" || url.search || url.hash) return
-  const host = url.hostname === "localhost" ? "127.0.0.1" : url.hostname
-  if (host !== "127.0.0.1" && host !== "[::1]") return
-  if (!password) return
-  return { hostPort: host + ":" + url.port, authorization: "Basic " + Buffer.from("opencode:" + password).toString("base64"), pid }
+export function loopbackHostPort(value: string) {
+  const url = URL.parse(value)
+  if (!url || url.protocol !== "http:" || !url.port || url.username || url.password || url.pathname !== "/" || url.search || url.hash) return
+  switch (url.hostname) {
+    case "0.0.0.0":
+    case "localhost":
+    case "127.0.0.1":
+      return "127.0.0.1:" + url.port
+    case "[::]":
+    case "[::1]":
+      return "[::1]:" + url.port
+  }
+}
+
+export function localTarget(url: string, password: string, pid: number): LocalTarget | undefined {
+  const hostPort = loopbackHostPort(url)
+  if (!hostPort || !password) return
+  return { hostPort, authorization: "Basic " + Buffer.from("opencode:" + password).toString("base64"), pid }
 }
 
 const info = Schema.decodeUnknownEffect(Schema.Struct({ pid: Schema.Int }))

@@ -35,6 +35,7 @@ Design system source: OpenCode Desktop's existing settings primitives in `packag
 - 2026-11-23 — Keep Tags and Control Server read-only, and use OpenCode authentication plus tailnet policy rather than a second identity switch.
 - 2026-11-23 — Show a copyable address and a separate single-use OpenCode pairing link after the listener is up — Tailscale sign-in and OpenCode pairing are different steps.
 - 2026-11-23 — Make the OpenCode scanner the primary pairing path. The Desktop dialog offers a QR code, expiry countdown, refresh, and a copyable fallback link for the same code. It uses only the current tailnet address and drops the code if that address disappears or changes.
+- 2026-11-23 — The TUI pairing dialog renders the same tailnet-only QR code as Desktop. Keep the link visible as a fallback, including when the terminal cannot fit an intact code.
 
 ## Open questions
 
