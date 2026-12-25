@@ -11,7 +11,7 @@ Reach OpenCode from your tailnet without installing Tailscale on the host or run
 
 ## Install
 
-Requires OpenCode V2 compatible with `@opencode/plugin` 2.3.0, on macOS or Linux (ARM64 or x86-64). Use a [release archive](https://github.com/Pavior0/opencode-tsnet/releases) if available, or build with [Bun](https://bun.sh/) and Go 1.27.4+:
+Requires OpenCode V2 with the server and TUI APIs from `@opencode/plugin` 2.3.0, on macOS or Linux (ARM64 or x86-64). Use a [release archive](https://github.com/Pavior0/opencode-tsnet/releases) if available, or build with [Bun](https://bun.sh/) and Go 1.27.4+:
 
 ```sh
 git clone https://github.com/Pavior0/opencode-tsnet.git
@@ -42,6 +42,14 @@ opencode --server 'http://opencode.example.ts.net:41680'
 ```
 
 If you have only a pairing link, request it once with `Accept: application/json` and use the returned `token`.
+
+Desktop requires Psychoscript contract 1.20+ and `/usr/bin/curl`. Approve the plugin's **process** capability to let it run curl over the local Unix socket. Management stays on the host.
+
+### Check a connection
+
+In **Settings → Tailscale → Tailnet devices**, the list refreshes every two seconds while open. Choose **Refresh** to read the current paths and traffic immediately. In **/tailscale → Tailnet devices**, reopen the list for a fresh snapshot. Traffic totals are received (↓) and sent (↑) by this embedded node, including non-OpenCode traffic. Idle and offline devices have no confirmed active path.
+
+Choose **Ping** or select a device in the TUI to measure round-trip latency. A probe may start through DERP before switching to a direct path. The result shows the last successful probe (up to three attempts); it does not test OpenCode authentication. A DERP code identifies the relay region. A peer relay uses another tailnet device.
 
 ## Run headless
 

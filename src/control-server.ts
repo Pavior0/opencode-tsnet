@@ -1,6 +1,8 @@
+import { symlink, rename } from "node:fs/promises"
+import { join } from "node:path"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { Effect, FiberSet, Schema } from "effect"
-import { ControlError, privateDirectory, socketLocation } from "./local-service"
+import { ControlError, privateDirectory, socketLocation, stateRoot } from "./local-service"
 import { Command, type Reply } from "./protocol"
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Command))
@@ -63,4 +65,12 @@ export const serveControl = Effect.fn("Tsnet.serveControl")(function* (
     server.once("error", () => resume(Effect.fail(new ControlError({ message: "Could not listen on the local Tailscale control socket." }))))
     server.listen(path, () => resume(Effect.void))
   })
+  const desktop = join(stateRoot(), "opencode-tsnet")
+  yield* privateDirectory(desktop)
+  const link = join(desktop, "desktop.sock")
+  yield* Effect.tryPromise(async () => {
+    const temp = link + "." + crypto.randomUUID()
+    await symlink(path, temp)
+    await rename(temp, link)
+  }).pipe(Effect.catch(() => Effect.logWarning("Could not publish the local Tailscale desktop socket.")))
 })

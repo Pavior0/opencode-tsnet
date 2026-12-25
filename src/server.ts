@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { isAbsolute, join } from "node:path"
 import { Plugin } from "@opencode/plugin/effect"
 import { Context, Effect, Layer, Option, Schema } from "effect"
@@ -44,6 +46,16 @@ export default Plugin.define({
     const handle = Effect.fn("Tsnet.handle")(function* (command: typeof Command.Type) {
       switch (command._tag) {
         case "status": return yield* status
+        case "refresh": return yield* node.refresh.pipe(Effect.andThen(status))
+        case "ping": return { _tag: "ping", result: yield* node.ping(command.ip) } satisfies typeof Reply.Type
+        case "openLogin": {
+          const url = yield* node.loginURL
+          yield* Effect.tryPromise({
+            try: () => promisify(execFile)(process.platform === "darwin" ? "/usr/bin/open" : "xdg-open", [url], { timeout: 5000 }),
+            catch: () => new PairingError({ message: "Could not open the Tailscale sign-in page." }),
+          })
+          return yield* status
+        }
         case "signIn": return yield* node.signIn.pipe(Effect.andThen(status))
         case "cancelSignIn": return yield* node.cancelSignIn.pipe(Effect.andThen(status))
         case "signOut": return yield* node.signOut.pipe(Effect.andThen(status))

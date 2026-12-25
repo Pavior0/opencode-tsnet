@@ -27,7 +27,7 @@ const send = Effect.fn("Tsnet.sendControl")(function* (service: Registration, co
       response.setEncoding("utf8")
       let body = ""
       response.on("data", (chunk: string) => {
-        if (body.length + chunk.length > 16_384) {
+        if (body.length + chunk.length > 4_194_304) {
           call.destroy(unavailable())
           return
         }

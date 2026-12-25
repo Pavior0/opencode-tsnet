@@ -11,7 +11,7 @@ const Registration = Schema.Struct({ id: Schema.String, pid: Schema.Int, url: Sc
 export type Registration = typeof Registration.Type
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Registration))
 
-function stateRoot() {
+export function stateRoot() {
   const xdg = process.env.XDG_STATE_HOME
   return xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "state")
 }

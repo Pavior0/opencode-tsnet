@@ -20,7 +20,9 @@ interface Options {
 }
 
 interface Service {
+  readonly refresh: Effect.Effect<void>
   readonly snapshot: () => Snapshot
+  readonly ping: (ip: string) => Effect.Effect<string, Failure>
   readonly watch: Effect.Effect<void>
   readonly signIn: Effect.Effect<void, Failure>
   readonly cancelSignIn: Effect.Effect<void>
@@ -60,6 +62,7 @@ const make = Effect.fn("Tsnet.make")(function* (options: Options) {
         : status?.state === "NeedsLogin" ? "sign-in"
         : "starting",
       canOpenLogin: status?.state === "NeedsLogin" && !!safeLoginURL(status.authUrl),
+      peers: status?.peers,
       account: status?.account ?? "",
       tags: status?.tags ?? [],
       address,
@@ -175,6 +178,11 @@ const make = Effect.fn("Tsnet.make")(function* (options: Options) {
 
   return {
     snapshot,
+    refresh: lock.withPermit(reconcile),
+    ping: (ip) => lock.withPermit(Effect.gen(function* () {
+      if (status?.state !== "Running") return yield* new TsnetError({ message: "Sign in to Tailscale first." })
+      return yield* (yield* getNode).ping(ip)
+    })),
     watch,
     signIn: lock.withPermit(signIn),
     cancelSignIn: lock.withPermit(cancelSignIn),

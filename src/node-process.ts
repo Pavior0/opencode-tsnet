@@ -2,7 +2,10 @@ import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { Data, Deferred, Effect, Schema } from "effect"
 
+import { Peers } from "./protocol"
+
 const NodeStatus = Schema.Struct({
+  peers: Schema.optionalKey(Peers),
   state: Schema.String,
   account: Schema.optionalKey(Schema.String),
   dnsName: Schema.optionalKey(Schema.String),
@@ -12,6 +15,7 @@ const NodeStatus = Schema.Struct({
 })
 
 const decodeResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({
+  ping: Schema.optionalKey(Schema.String),
   status: Schema.optionalKey(NodeStatus),
   error: Schema.optionalKey(Schema.String),
 })))
@@ -21,11 +25,12 @@ export class NodeProcessError extends Data.TaggedError("NodeProcessError")<{ rea
 
 export interface NodeProcess {
   readonly status: Effect.Effect<NodeStatus, NodeProcessError>
+  readonly ping: (ip: string) => Effect.Effect<string, NodeProcessError>
   readonly serve: (target: string) => Effect.Effect<void, NodeProcessError>
   readonly logout: Effect.Effect<void, NodeProcessError>
 }
 
-type Command = { method: "status" | "logout" } | { method: "serve"; target: string }
+type Command = { method: "status" | "logout" } | { method: "serve" | "ping"; target: string }
 
 export const startNode = Effect.fn("TsnetNode.start")(function* (binary: string, directory: string, hostname: string) {
   const closed = yield* Deferred.make<void>()
@@ -104,6 +109,9 @@ export const startNode = Effect.fn("TsnetNode.start")(function* (binary: string,
       if (!status) return yield* new NodeProcessError({ message: "The Tailscale node did not return a status." })
       return status
     }),
+    ping: (target) => send({ method: "ping", target }).pipe(Effect.flatMap(({ ping }) =>
+      ping ? Effect.succeed(ping) : Effect.fail(new NodeProcessError({ message: "No ping result." })),
+    )),
     serve: (target) => send({ method: "serve", target }).pipe(Effect.asVoid),
     logout: send({ method: "logout" }).pipe(Effect.asVoid),
   } satisfies NodeProcess

@@ -27,6 +27,7 @@ type request struct {
 }
 
 type status struct {
+	Peers   []peer   `json:"peers"`
 	State   string   `json:"state"`
 	Account string   `json:"account,omitempty"`
 	DNSName string   `json:"dnsName,omitempty"`
@@ -36,6 +37,7 @@ type status struct {
 }
 
 type response struct {
+	Ping   string  `json:"ping,omitempty"`
 	Status *status `json:"status,omitempty"`
 	Error  string  `json:"error,omitempty"`
 }
@@ -111,6 +113,8 @@ func run(ctx context.Context, dir, hostname string) error {
 			deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			switch req.Method {
+			case "ping":
+				return pingPeer(deadline, client, req.Target)
 			case "status":
 				info, err := readStatus(deadline, client)
 				if err != nil {
@@ -174,11 +178,11 @@ func lockState(dir string) (*os.File, error) {
 }
 
 func readStatus(ctx context.Context, client *local.Client) (*status, error) {
-	info, err := client.StatusWithoutPeers(ctx)
+	info, err := client.Status(ctx)
 	if err != nil {
 		return nil, err
 	}
-	value := &status{State: info.BackendState, AuthURL: info.AuthURL}
+	value := &status{Peers: peers(info), State: info.BackendState, AuthURL: info.AuthURL}
 	if info.Self != nil {
 		if info.CurrentTailnet != nil && info.CurrentTailnet.MagicDNSEnabled {
 			value.DNSName = strings.TrimSuffix(info.Self.DNSName, ".")

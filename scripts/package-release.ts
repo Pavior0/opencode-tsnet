@@ -1,5 +1,5 @@
 import { $ } from "bun"
-import { copyFile, mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
+import { copyFile, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
@@ -27,7 +27,8 @@ try {
     copyFile(join(root, "LICENSE"), join(bundle, "LICENSE")),
     copyFile(join(root, "README.md"), join(bundle, "README.md")),
     copyFile(join(root, "DESIGN.md"), join(bundle, "DESIGN.md")),
-    ...Object.values(exports).map((entry) => copyFile(join(root, entry), join(bundle, entry))),
+    cp(join(root, "gui"), join(bundle, "gui"), { recursive: true }),
+    ...Object.values(exports).filter((entry) => entry.startsWith("./dist/")).map((entry) => copyFile(join(root, entry), join(bundle, entry))),
   ])
 
   const node = join(root, "node")

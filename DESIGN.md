@@ -14,7 +14,7 @@ Native, quiet, practical. The page should not look like a dashboard or a second 
 
 ## Brand
 
-Design system source: OpenCode Desktop's existing settings primitives in `packages/app/src/runtime/plugin/ui.tsx`. Use its settings layout, section, rows, switch, buttons, typography, light and dark themes. No standalone theme.
+Design system source: OpenCode Desktop's existing settings primitives in the Psychoscript `@opencode/ui` contract. Use its settings layout, section, rows, switch, buttons, typography, light and dark themes. No standalone theme.
 
 ## References
 
@@ -29,6 +29,8 @@ Design system source: OpenCode Desktop's existing settings primitives in `packag
 - Use the Tailscale coordination server in the first version. Tags show what the tailnet assigned; no tag editor. Use OpenCode authentication and tailnet policy instead of a second identity switch.
 
 ## Decisions log
+
+- 2026-12-25 — Use a Psychoscript settings page with local Unix socket control. Show passive Tailscale paths and traffic separately from on-demand ping measurements.
 
 - 2026-11-23 — Register **Settings → Tailscale** using the public experimental GUI SDK — a first-party patch is not needed.
 - 2026-11-23 — Keep the node in the default location's server-plugin scope so closing a window or terminal does not stop access. Keep management on a user-private Unix socket rather than an OpenCode RPC endpoint reachable from the tailnet. Desktop's renderer receives neither server credentials nor the raw Tailscale sign-in link.

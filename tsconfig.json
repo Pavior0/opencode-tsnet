@@ -2,11 +2,12 @@
   "compilerOptions": {
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "target": "ESNext",
+    "allowJs": true,
     "module": "Preserve",
     "moduleDetection": "force",
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
-    "types": ["node", "vite/client"],
+    "types": ["node"],
     "moduleResolution": "bundler",
     "verbatimModuleSyntax": true,
     "noEmit": true,
@@ -18,5 +19,5 @@
     "noUnusedParameters": true,
     "noImplicitOverride": true
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src"]
 }

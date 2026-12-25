@@ -1,3 +1,4 @@
+import { traffic } from "../gui/traffic.js"
 import { Plugin } from "@opencode/plugin/tui"
 import { Effect } from "effect"
 import { control, login, pair, status } from "./control-client"
@@ -11,7 +12,7 @@ const phase = {
   "signed-in": "Signed in to Tailscale",
 } as const
 
-type Action = "signIn" | "cancelSignIn" | "loginURL" | "serve" | "pair" | "hostname" | "signOut"
+type Action = "peers" | "signIn" | "cancelSignIn" | "loginURL" | "serve" | "pair" | "hostname" | "signOut"
 
 export default Plugin.define({
   id: "opencode-tsnet",
@@ -30,6 +31,7 @@ export default Plugin.define({
       if (view.phase === "signed-in" || view.serve) {
         options.push({ title: view.serve ? "Stop serving" : "Serve over Tailscale", value: "serve", description: view.address || undefined })
       }
+      if (view.peers && view.phase === "signed-in") options.push({ title: "Tailnet devices", value: "peers", description: "Check paths, traffic and latency" })
       if (view.address) options.push({ title: "Pair a device", value: "pair" })
       options.push({ title: "Change preferred hostname", value: "hostname", description: view.hostname })
       if (view.phase === "signed-in") options.push({ title: "Sign out", value: "signOut" })
@@ -50,6 +52,20 @@ export default Plugin.define({
         case "serve": {
           const reply = yield* control({ _tag: "serve", enabled: !view.serve })
           if (reply._tag === "status") yield* show(reply.view.address || reply.view.error || (reply.view.serve ? "Waiting for the tailnet address." : "Not serving over Tailscale."))
+          break
+        }
+        case "peers": {
+          if (!view.peers?.length) return yield* show("No other tailnet devices are visible.")
+          const options = view.peers.map((p) => ({
+            title: p.name + " · " + p.path,
+            description: p.ip + " · " + traffic(p),
+            value: p.ip,
+          }))
+          const ip = yield* Effect.promise(() => dialog.select({ title: "Select a device to ping", options }))
+          if (ip) {
+            const reply = yield* control({ _tag: "ping", ip })
+            if (reply._tag === "ping") yield* show(ip + " · " + reply.result)
+          }
           break
         }
         case "pair": {
